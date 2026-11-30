@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, Uuid
+from sqlalchemy import Boolean, DateTime, ForeignKey, String, Uuid, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -26,4 +26,10 @@ class Conversation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     last_message_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True)
+    )
+    bot_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default=text("true"),
     )

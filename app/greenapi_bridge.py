@@ -1,28 +1,24 @@
 """Green-API demo bridge.
 
-Receives Green-API webhooks, generates a reply with the shared AI provider,
-stores the dialogue in the existing database and sends the answer back through
-Green-API.
-
-This is an unofficial WhatsApp Web gateway, intended for the demo only.
+Green-API webhook -> qualification pipeline -> Green-API sendMessage.
+The pipeline owns slots, scoring, handoff and knowledge retrieval.
 """
 
 from __future__ import annotations
 
 import logging
 import os
-from datetime import UTC, datetime
 from typing import Any
+from uuid import UUID
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
-from sqlalchemy import or_, select
 from starlette.concurrency import run_in_threadpool
 
 from app.core.logging import configure_logging
 from app.db.session import SessionLocal
-from app.integrations.ai.client import AIError, HistoryMessage, get_ai_client
-from app.models import Contact, Conversation, Message
+from app.models import Message
+from app.services.dialogue import process_inbound
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -33,7 +29,7 @@ GREENAPI_API_URL = os.getenv(
 GREENAPI_ID_INSTANCE = os.getenv("GREENAPI_ID_INSTANCE", "")
 GREENAPI_API_TOKEN = os.getenv("GREENAPI_API_TOKEN", "")
 GREENAPI_WEBHOOK_SECRET = os.getenv("GREENAPI_WEBHOOK_SECRET", "")
-HISTORY_LIMIT = int(os.getenv("CONVERSATION_HISTORY_LIMIT", "20"))
+REGINA_WHATSAPP_NUMBER = os.getenv("REGINA_WHATSAPP_NUMBER", "").strip()
 
 app = FastAPI(title="Green-API WhatsApp Demo Bridge", docs_url=None, redoc_url=None)
 
@@ -54,31 +50,6 @@ def _extract_text(message_data: Any) -> str | None:
     return None
 
 
-def _load_history(session, conversation_id) -> list[HistoryMessage]:
-    statement = (
-        select(Message)
-        .where(
-            Message.conversation_id == conversation_id,
-            Message.text.is_not(None),
-            or_(
-                Message.direction == "inbound",
-                (Message.direction == "outbound") & (Message.status == "sent"),
-            ),
-        )
-        .order_by(Message.created_at.desc(), Message.id.desc())
-        .limit(HISTORY_LIMIT)
-    )
-    rows = list(session.scalars(statement).all())
-    rows.reverse()
-    return [
-        HistoryMessage(
-            role="user" if row.direction == "inbound" else "assistant",
-            content=row.text or "",
-        )
-        for row in rows
-    ]
-
-
 def _send_greenapi_text(chat_id: str, text: str) -> str | None:
     url = (
         f"{GREENAPI_API_URL}/waInstance{GREENAPI_ID_INSTANCE}/"
@@ -96,8 +67,7 @@ def _send_greenapi_text(chat_id: str, text: str) -> str | None:
         )
         return None
     try:
-        data = response.json()
-        return data.get("idMessage")
+        return response.json().get("idMessage")
     except ValueError:
         return None
 
@@ -109,96 +79,49 @@ def _handle_message(
     text: str,
     profile_name: str | None,
 ) -> None:
-    now = datetime.now(UTC)
-
     with SessionLocal() as session:
-        existing = session.scalar(
-            select(Message).where(Message.wa_message_id == message_id)
+        result = process_inbound(
+            session,
+            wa_id=wa_id,
+            message_id=message_id,
+            text=text,
+            profile_name=profile_name,
         )
-        if existing is not None:
-            return
 
-        contact = session.scalar(select(Contact).where(Contact.wa_id == wa_id))
-        if contact is None:
-            contact = Contact(wa_id=wa_id, profile_name=profile_name)
-            session.add(contact)
-            session.flush()
-        elif profile_name and contact.profile_name != profile_name:
-            contact.profile_name = profile_name
+        if result.reply and result.outbound_id:
+            try:
+                greenapi_id = _send_greenapi_text(chat_id, result.reply)
+            except httpx.HTTPError:
+                greenapi_id = None
+            outbound = session.get(Message, UUID(result.outbound_id))
+            if outbound is not None:
+                if greenapi_id:
+                    outbound.status = "sent"
+                    outbound.wa_message_id = str(greenapi_id)[:128]
+                else:
+                    outbound.status = "failed"
+                    outbound.error_code = "greenapi_send_failed"
+                session.commit()
+            if greenapi_id:
+                logger.info(
+                    "greenapi_reply_sent",
+                    extra={"conversation_id": result.handoff.conversation_id}
+                    if result.handoff
+                    else {},
+                )
 
-        conversation = session.scalar(
-            select(Conversation).where(Conversation.contact_id == contact.id)
-        )
-        if conversation is None:
-            conversation = Conversation(contact_id=contact.id, last_message_at=now)
-            session.add(conversation)
-            session.flush()
-        conversation.last_message_at = now
-
-        session.add(
-            Message(
-                conversation_id=conversation.id,
-                direction="inbound",
-                wa_message_id=message_id,
-                msg_type="text",
-                text=text,
-                status="received",
-                created_at=now,
-            )
-        )
-        session.commit()
-
-        history = _load_history(session, conversation.id)
-        try:
-            reply = get_ai_client().generate_reply(history)
-        except AIError as exc:
-            logger.warning(
-                "greenapi_ai_failed",
-                extra={"conversation_id": str(conversation.id), "error_code": exc.code},
-            )
-            return
-
-        reply_key = f"greenapi-reply:{message_id}"
-        outbound = session.scalar(
-            select(Message).where(Message.idempotency_key == reply_key)
-        )
-        if outbound is not None and outbound.status == "sent":
-            return
-        if outbound is None:
-            outbound = Message(
-                conversation_id=conversation.id,
-                direction="outbound",
-                idempotency_key=reply_key,
-                msg_type="text",
-                text=reply,
-                status="pending",
-                created_at=now,
-            )
-            session.add(outbound)
-            session.commit()
-
-        try:
-            greenapi_id = _send_greenapi_text(chat_id, reply)
-        except httpx.HTTPError:
-            greenapi_id = None
-
-        if greenapi_id:
-            outbound.status = "sent"
-            outbound.wa_message_id = str(greenapi_id)[:128]
-            conversation.last_message_at = datetime.now(UTC)
-            session.commit()
-            logger.info(
-                "greenapi_reply_sent",
-                extra={"conversation_id": str(conversation.id)},
-            )
-        else:
-            outbound.status = "failed"
-            outbound.error_code = "greenapi_send_failed"
-            session.commit()
-            logger.warning(
-                "greenapi_reply_failed",
-                extra={"conversation_id": str(conversation.id)},
-            )
+        if result.handoff and REGINA_WHATSAPP_NUMBER:
+            if REGINA_WHATSAPP_NUMBER != wa_id:
+                try:
+                    _send_greenapi_text(
+                        f"{REGINA_WHATSAPP_NUMBER}@c.us", result.handoff.card
+                    )
+                    logger.info(
+                        "regina_handoff_notified",
+                        extra={"conversation_id": result.handoff.conversation_id},
+                    )
+                except httpx.HTTPError:
+                    logger.warning("regina_handoff_notify_failed")
 
 
 @app.get("/greenapi/health")
@@ -232,12 +155,18 @@ async def greenapi_webhook(secret: str, request: Request) -> dict[str, str]:
         return {"status": "ignored"}
 
     wa_id = chat_id.split("@", 1)[0]
-    await run_in_threadpool(
-        _handle_message,
-        chat_id,
-        wa_id,
-        str(message_id),
-        text,
-        sender.get("senderName"),
-    )
+    try:
+        await run_in_threadpool(
+            _handle_message,
+            chat_id,
+            wa_id,
+            str(message_id),
+            text,
+            sender.get("senderName"),
+        )
+    except Exception as exc:  # defensive: never leak message contents
+        logger.warning(
+            "greenapi_pipeline_failed",
+            extra={"error_code": type(exc).__name__},
+        )
     return {"status": "ok"}

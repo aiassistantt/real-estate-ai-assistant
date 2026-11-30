@@ -18,6 +18,7 @@ COPY --chown=app:app app ./app
 COPY --chown=app:app alembic ./alembic
 COPY --chown=app:app alembic.ini ./
 COPY --chown=app:app docker ./docker
+COPY --chown=app:app data ./data
 COPY --chown=app:app scripts ./scripts
 RUN chmod 0755 /app/docker/entrypoint.sh
 

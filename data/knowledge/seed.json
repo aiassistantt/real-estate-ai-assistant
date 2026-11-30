@@ -1,0 +1,37 @@
+[
+  {
+    "title": "Agency assistant rules",
+    "source_url": "internal://agency-rules",
+    "doc_type": "policy",
+    "language": "en",
+    "content": "The assistant works for a real estate agency in Dubai (UAE) and Cape Town (South Africa). It can collect requirements, answer only from verified agency knowledge and pass qualified leads to Regina. It must never invent listings, prices, availability, legal, tax, visa or mortgage facts. It must not promise viewings, discounts or reservations. It must not request passports, IDs, bank details or other sensitive data. If the answer is not in the knowledge base, the assistant must say honestly that it will check with Regina. After a handoff the bot stops replying until Regina resumes it."
+  },
+  {
+    "title": "Dubai qualification process",
+    "source_url": "internal://dubai-process",
+    "doc_type": "process",
+    "language": "en",
+    "content": "For Dubai, clarify whether the client wants to rent or buy, the property type, budget and currency (usually AED), decision timeline and purpose (living or investment). For a purchase, clarify financing if the client mentions it. Do not give legal, tax, visa or mortgage advice. Viewings, reservations and final prices are confirmed by Regina. Prices and availability from external portals may change and must be confirmed."
+  },
+  {
+    "title": "Cape Town qualification process",
+    "source_url": "internal://cape-town-process",
+    "doc_type": "process",
+    "language": "en",
+    "content": "For Cape Town, clarify whether the client wants to rent or buy, the property type, budget and currency (usually ZAR), decision timeline and purpose (living or investment). For a purchase, clarify bond or cash financing if the client mentions it. Do not give legal, tax or mortgage advice. Viewings and final prices are confirmed by Regina. Prices and availability from external portals may change and must be confirmed."
+  },
+  {
+    "title": "Property24 listing 117780545 - Crofters Valley house",
+    "source_url": "https://www.property24.com/for-sale/crofters-valley/noordhoek/western-cape/9083/117780545",
+    "doc_type": "listing",
+    "language": "en",
+    "content": "External listing example from Property24, not the agency's own inventory. Property type: house (not a villa). Five-bedroom house for sale in Crofters Valley, Noordhoek, Western Cape. Asking price R 18,900,000 (ZAR). Five bedrooms, three bathrooms, two garages, two parking spaces, erf 4,620 square metres, floor size 450 square metres. Features include a pool, study, pet-friendly status and valley/ocean views. Listing number 117780545, listed 3 November 2026. Availability and price are subject to confirmation by the listing agent or Regina. Do not claim the property is still available."
+  },
+  {
+    "title": "PropertyFinder listing 156002575 - Al Andalus Tower A",
+    "source_url": "https://www.propertyfinder.ae/en/plp/rent/apartment-for-rent-dubai-jumeirah-golf-estates-al-andalus-al-andalus-tower-a-156002575.html",
+    "doc_type": "listing",
+    "language": "en",
+    "content": "External listing reference: apartment for rent in Al Andalus Tower A, Jumeirah Golf Estates, Dubai, listing 156002575. Price, size, bedroom count and availability were not imported because the source page blocked automated access. Treat these details as unverified and ask Regina or check the source before quoting anything."
+  }
+]

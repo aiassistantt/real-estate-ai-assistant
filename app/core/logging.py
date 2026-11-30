@@ -96,7 +96,7 @@ def configure_logging(level: str | None = None) -> None:
     root.addHandler(handler)
     root.setLevel(log_level)
 
-    for noisy_logger in ("uvicorn.access", "uvicorn.error"):
+    for noisy_logger in ("uvicorn.access", "uvicorn.error", "httpx", "httpcore"):
         logging.getLogger(noisy_logger).handlers.clear()
         logging.getLogger(noisy_logger).propagate = True
         logging.getLogger(noisy_logger).setLevel(log_level)

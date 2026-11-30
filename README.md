@@ -1,9 +1,9 @@
 # Real Estate AI Assistant — WhatsApp + AI
 
 Backend AI-ассистента для агентства недвижимости (Дубай / Кейптаун).
-Ассистент принимает сообщения через официальный WhatsApp Business Cloud API,
-отвечает через OpenRouter (DeepSeek) или Claude (Anthropic) и хранит историю
-диалога в PostgreSQL.
+Ассистент принимает сообщения через официальный WhatsApp Business Cloud API
+и демо-шлюзы, отвечает через OpenRouter (DeepSeek) и хранит историю диалога
+в PostgreSQL.
 
 Что уже работает:
 
@@ -13,13 +13,17 @@ Backend AI-ассистента для агентства недвижимост
 - durable-очередь событий в PostgreSQL + отдельный worker;
 - хранение контакта, диалога и сообщений;
 - генерация ответа через OpenRouter/DeepSeek, Claude или локальный mock;
-- отправка ответа через Cloud API или локальный mock;
+- отправка ответа через Cloud API, Green-API или Evolution API;
 - обработка статусов доставки (`sent/delivered/read/failed`);
-- защита от повторной отправки одного и того же ответа.
+- защита от повторной отправки одного и того же ответа;
+- сбор слотов: город, аренда/покупка, тип, бюджет, валюта, срок, цель;
+- детерминированный rule-based скоринг hot/warm/cold;
+- передача Регине с остановкой бота и ручным resume;
+- база знаний с PostgreSQL full-text retrieval и grounded-ответами.
 
-Пока **не реализовано** (следующие этапы): квалификация лида, передача
-Регине, база знаний/RAG, шаблоны сообщений и follow-up, шифрование текста
-сообщений в БД.
+Квалификация, скоринг и handoff подключены к демо-каналу Green-API. Официальный
+Meta-worker остаётся transport-слоем и переключается на тот же pipeline после
+верификации бизнеса.
 
 ## Каналы
 
@@ -29,6 +33,38 @@ Backend AI-ассистента для агентства недвижимост
 
 Официальная интеграция не удалена и остаётся production-путём. Демо-каналы
 подключаются отдельными bridge-сервисами и не меняют код Meta-интеграции.
+
+## Квалификация, скоринг, handoff и KB
+
+- **Слоты**: `city`, `deal_type`, `property_type`, `budget`, `currency`,
+  `timeline`, `purpose`, `financing`.
+- **Экстракция**: LLM возвращает JSON; при сбое работает детерминированный
+  regex-fallback. Повторно уже заданные вопросы не задаются.
+- **Скоринг**: правила в `app/domain/qualification.py`; LLM не решает
+  hot/warm/cold. Порог hot — `QUALIFICATION_HOT_THRESHOLD` (70), warm — 40.
+- **Handoff**: hot-лид, явный запрос человека, pre-approved финансирование
+  или бюджет выше порога останавливают бота (`conversations.bot_enabled=false`),
+  создают запись `handoffs` и отправляют карточку Регине, если задан
+  `REGINA_WHATSAPP_NUMBER`.
+- **Resume**: только вручную через `scripts/handoff_admin.py`.
+- **KB/RAG**: документы и чанки в PostgreSQL, поиск через `tsvector` +
+  `websearch_to_tsquery`, без внешней vector DB.
+
+### Команды
+
+```bash
+# Загрузить KB из data/knowledge/seed.json
+docker compose run --rm --no-deps --entrypoint python greenapi-bridge \
+  scripts/seed_knowledge.py
+
+# Посмотреть pending handoff
+docker compose run --rm --no-deps --entrypoint python greenapi-bridge \
+  scripts/handoff_admin.py list
+
+# Вернуть бота в диалог
+docker compose run --rm --no-deps --entrypoint python greenapi-bridge \
+  scripts/handoff_admin.py resume <conversation_id>
+```
 
 ## Схема обработки
 
@@ -70,12 +106,15 @@ real_estate_assistant/
 │   ├── integrations/
 │   │   ├── ai/                  # Anthropic + mock, system prompt
 │   │   └── whatsapp/            # Cloud client + mock, parser, signature
-│   ├── models/                  # contacts, conversations, messages, events
-│   ├── services/inbound.py      # обработка события и отправка ответа
+│   ├── domain/                  # slots, scoring, KB chunking/search
+│   ├── models/                  # contacts, conversations, messages, leads, slots, handoffs, KB
+│   ├── services/dialogue.py     # qualification pipeline
+│   ├── services/inbound.py      # Meta transport worker
 │   └── workers/worker.py        # durable queue consumer
-├── alembic/                     # миграции (0001_whatsapp)
+├── alembic/                     # миграции (0001, 0002)
+├── data/knowledge/seed.json     # KB seed: правила, процессы, листинги
 ├── docker/entrypoint.sh         # alembic upgrade + запуск API
-├── scripts/send_test_webhook.py # локальная имитация входящего webhook
+├── scripts/                     # seed_knowledge, handoff_admin, test webhook
 ├── tests/
 ├── Dockerfile                   # runtime / test
 ├── docker-compose.yml           # api + worker + PostgreSQL
@@ -117,6 +156,15 @@ cp .env.example .env
 | `OPENROUTER_HTTP_REFERER` | необязательный заголовок OpenRouter |
 | `ANTHROPIC_API_KEY` | ключ Anthropic (если `AI_PROVIDER=anthropic`) |
 | `ANTHROPIC_MODEL` | по умолчанию `claude-sonnet-4-5` |
+
+### Qualification / handoff / KB
+
+| Переменная | Назначение |
+|---|---|
+| `REGINA_WHATSAPP_NUMBER` | номер Регины для handoff-уведомления; пусто = только запись в БД |
+| `QUALIFICATION_HOT_THRESHOLD` | порог hot, по умолчанию `70` |
+| `QUALIFICATION_WARM_THRESHOLD` | порог warm, по умолчанию `40` |
+| `KB_TOP_K` | сколько чанков KB передавать в LLM, по умолчанию `5` |
 
 ### WhatsApp
 
@@ -257,7 +305,7 @@ docker build --target test -t real-estate-assistant:test .
 docker run --rm real-estate-assistant:test
 ```
 
-Покрыто: health, верификация webhook, отклонение неверной подписи,
+Покрыто: health, верификация webhook, отклонение неверной подписи, слоты, скоринг, KB-чанкинг,
 HMAC round-trip, парсинг payload и дедупликация по `wamid`.
 
 ## Миграции
@@ -282,9 +330,14 @@ docker compose run --rm api alembic current
 
 ## Ограничения текущей версии
 
-- Нет квалификации, handoff и базы знаний — ассистент только ведёт диалог.
+- Официальный Meta Cloud API ждёт верификацию бизнеса; Green-API и Evolution —
+  неофициальные демо-каналы, не для production.
+- KB использует PostgreSQL FTS, а не embeddings; для большого корпуса нужен
+  pgvector или внешняя vector DB.
+- Property24-листинг импортирован вручную; PropertyFinder заблокировал
+  автоматический доступ, поэтому его данные помечены как непроверенные.
+- Нет автоматического парсера порталов, CRM, базы объектов и админ-панели.
 - Нет шаблонов и инициативных сообщений вне 24-часового окна.
 - Текст сообщений хранится в БД в открытом виде (нужно шифрование).
-- Один worker; при горизонтальном масштабировании нужна проверка
-  сериализации по диалогу.
-- Нет CRM и базы объектов.
+- Handoff-уведомление в WhatsApp отправляется только при заданном
+  `REGINA_WHATSAPP_NUMBER`; иначе карточка хранится в БД.
