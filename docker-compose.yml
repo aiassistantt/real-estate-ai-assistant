@@ -1,0 +1,216 @@
+name: real-estate-assistant
+
+x-app-environment: &app-environment
+  APP_NAME: ${APP_NAME:-Real Estate AI Assistant}
+  APP_ENV: ${APP_ENV:-local}
+  APP_VERSION: ${APP_VERSION:-0.1.0}
+  DEBUG: ${DEBUG:-false}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-real_estate}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-real_estate}
+  AI_PROVIDER: ${AI_PROVIDER:-mock}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-sonnet-4-5}
+  ANTHROPIC_MAX_TOKENS: ${ANTHROPIC_MAX_TOKENS:-700}
+  OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+  OPENROUTER_MODEL: ${OPENROUTER_MODEL:-deepseek/deepseek-v4.1-flash-1017}
+  OPENROUTER_BASE_URL: ${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}
+  OPENROUTER_MAX_TOKENS: ${OPENROUTER_MAX_TOKENS:-700}
+  OPENROUTER_TIMEOUT_SECONDS: ${OPENROUTER_TIMEOUT_SECONDS:-40}
+  OPENROUTER_HTTP_REFERER: ${OPENROUTER_HTTP_REFERER:-https://hansslanda.ru}
+  OPENROUTER_APP_TITLE: ${OPENROUTER_APP_TITLE:-Real Estate AI Assistant}
+  WHATSAPP_PROVIDER: ${WHATSAPP_PROVIDER:-mock}
+  WHATSAPP_ACCESS_TOKEN: ${WHATSAPP_ACCESS_TOKEN:-}
+  WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
+  WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-local-verify-token}
+  WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET:-}
+  WHATSAPP_API_VERSION: ${WHATSAPP_API_VERSION:-v21.0}
+  WHATSAPP_VERIFY_SIGNATURE: ${WHATSAPP_VERIFY_SIGNATURE:-false}
+  CONVERSATION_HISTORY_LIMIT: ${CONVERSATION_HISTORY_LIMIT:-20}
+  WORKER_POLL_SECONDS: ${WORKER_POLL_SECONDS:-1}
+  WORKER_MAX_ATTEMPTS: ${WORKER_MAX_ATTEMPTS:-5}
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-real_estate}
+      POSTGRES_USER: ${POSTGRES_USER:-real_estate}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\"",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - internal
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      target: runtime
+    init: true
+    entrypoint: ["/app/docker/entrypoint.sh"]
+    command:
+      [
+        "uvicorn",
+        "app.main:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000",
+        "--proxy-headers",
+        "--forwarded-allow-ips",
+        "*",
+        "--no-access-log",
+      ]
+    environment: *app-environment
+    ports:
+      - "127.0.0.1:${API_PORT:-8001}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      internal:
+      aitrend:
+        aliases:
+          - rea-api
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: .
+      target: runtime
+    init: true
+    command: ["python", "-m", "app.workers.worker"]
+    environment: *app-environment
+    healthcheck:
+      disable: true
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - internal
+    restart: unless-stopped
+
+  evolution-bridge:
+    build:
+      context: .
+      target: runtime
+    init: true
+    command:
+      [
+        "uvicorn",
+        "app.evolution_bridge:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000",
+        "--no-access-log",
+      ]
+    environment:
+      <<: *app-environment
+      EVOLUTION_API_URL: ${EVOLUTION_API_URL:-http://evolution_api:8080}
+      EVOLUTION_API_KEY: ${EVOLUTION_API_KEY:-}
+      EVOLUTION_INSTANCE: ${EVOLUTION_INSTANCE:-real-estate-demo}
+      EVOLUTION_WEBHOOK_SECRET: ${EVOLUTION_WEBHOOK_SECRET:-}
+      EVOLUTION_BRIDGE_URL: ${EVOLUTION_BRIDGE_URL:-http://evolution-bridge:8000}
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8082:8000"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - internal
+      - evolution
+    restart: unless-stopped
+
+  greenapi-bridge:
+    build:
+      context: .
+      target: runtime
+    init: true
+    command:
+      [
+        "uvicorn",
+        "app.greenapi_bridge:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000",
+        "--no-access-log",
+      ]
+    environment:
+      <<: *app-environment
+      GREENAPI_API_URL: ${GREENAPI_API_URL:-https://api.green-api.com}
+      GREENAPI_ID_INSTANCE: ${GREENAPI_ID_INSTANCE:-}
+      GREENAPI_API_TOKEN: ${GREENAPI_API_TOKEN:-}
+      GREENAPI_WEBHOOK_SECRET: ${GREENAPI_WEBHOOK_SECRET:-}
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8083:8000"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/greenapi/health', timeout=3)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      internal:
+      aitrend:
+        aliases:
+          - greenapi-bridge
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+    name: real-estate-assistant-pgdata
+
+networks:
+  internal:
+    driver: bridge
+  aitrend:
+    external: true
+    name: aitrend_default
+  evolution:
+    external: true
+    name: evolution-net

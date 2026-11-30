@@ -1,0 +1,290 @@
+# Real Estate AI Assistant — WhatsApp + AI
+
+Backend AI-ассистента для агентства недвижимости (Дубай / Кейптаун).
+Ассистент принимает сообщения через официальный WhatsApp Business Cloud API,
+отвечает через OpenRouter (DeepSeek) или Claude (Anthropic) и хранит историю
+диалога в PostgreSQL.
+
+Что уже работает:
+
+- приём webhook от Meta (`GET` verification + `POST` events);
+- проверка `X-Hub-Signature-256`;
+- дедупликация входящих по `wamid`;
+- durable-очередь событий в PostgreSQL + отдельный worker;
+- хранение контакта, диалога и сообщений;
+- генерация ответа через OpenRouter/DeepSeek, Claude или локальный mock;
+- отправка ответа через Cloud API или локальный mock;
+- обработка статусов доставки (`sent/delivered/read/failed`);
+- защита от повторной отправки одного и того же ответа.
+
+Пока **не реализовано** (следующие этапы): квалификация лида, передача
+Регине, база знаний/RAG, шаблоны сообщений и follow-up, шифрование текста
+сообщений в БД.
+
+## Каналы
+
+- **Meta Cloud API** — официальный production-путь. Требует верификацию бизнеса Meta.
+- **Green-API bridge** — демо-канал через WhatsApp Web, неофициальный, только для теста.
+- **Evolution API bridge** — локальный демо-стенд, неофициальный, только для теста.
+
+Официальная интеграция не удалена и остаётся production-путём. Демо-каналы
+подключаются отдельными bridge-сервисами и не меняют код Meta-интеграции.
+
+## Схема обработки
+
+```
+Клиент → Meta Cloud API → POST /webhooks/whatsapp
+                              │ проверить подпись
+                              │ сохранить событие (dedupe_key UNIQUE)
+                              │ ответить 200 сразу
+                              ▼
+                        webhook_events (PostgreSQL)
+                              │ claim через SKIP LOCKED
+                              ▼
+                        worker → Claude → Cloud API → клиент
+                              │
+                              └─ messages / статусы / дедупликация
+```
+
+## Стек
+
+- Python 3.12+, FastAPI, Uvicorn
+- PostgreSQL 17, SQLAlchemy 2.x, Alembic
+- Pydantic Settings
+- Anthropic SDK
+- httpx + tenacity
+- Docker / Docker Compose
+- pytest
+
+## Структура
+
+```
+real_estate_assistant/
+├── app/
+│   ├── main.py
+│   ├── api/routes/
+│   │   ├── health.py
+│   │   └── whatsapp.py          # GET verify + POST webhook
+│   ├── core/                    # config, logging, errors, middleware
+│   ├── db/                      # Base, engine, session
+│   ├── integrations/
+│   │   ├── ai/                  # Anthropic + mock, system prompt
+│   │   └── whatsapp/            # Cloud client + mock, parser, signature
+│   ├── models/                  # contacts, conversations, messages, events
+│   ├── services/inbound.py      # обработка события и отправка ответа
+│   └── workers/worker.py        # durable queue consumer
+├── alembic/                     # миграции (0001_whatsapp)
+├── docker/entrypoint.sh         # alembic upgrade + запуск API
+├── scripts/send_test_webhook.py # локальная имитация входящего webhook
+├── tests/
+├── Dockerfile                   # runtime / test
+├── docker-compose.yml           # api + worker + PostgreSQL
+├── requirements.txt
+├── requirements-dev.txt
+└── .env.example
+```
+
+## Переменные окружения
+
+Скопируйте пример:
+
+```bash
+cp .env.example .env
+```
+
+### Основные
+
+| Переменная | Назначение | По умолчанию |
+|---|---|---|
+| `APP_ENV` | `local` / `staging` / `production` | `local` |
+| `LOG_LEVEL` | Уровень логов | `INFO` |
+| `DATABASE_URL` | SQLAlchemy URL (обязательна) | из `.env.example` |
+| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | БД в Docker | локальные заглушки |
+| `API_PORT` | Порт API на хосте (только 127.0.0.1) | `8001` |
+| `CONVERSATION_HISTORY_LIMIT` | Сколько сообщений отправлять в AI | `20` |
+| `WORKER_POLL_SECONDS` | Интервал опроса очереди | `1` |
+| `WORKER_MAX_ATTEMPTS` | Попыток обработки события | `5` |
+
+### AI
+
+| Переменная | Назначение |
+|---|---|
+| `AI_PROVIDER` | `mock`, `openrouter` или `anthropic` |
+| `OPENROUTER_API_KEY` | ключ OpenRouter (обязателен для `openrouter`) |
+| `OPENROUTER_MODEL` | по умолчанию `deepseek/deepseek-v4.1-flash-1017` |
+| `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` |
+| `OPENROUTER_MAX_TOKENS` | лимит ответа, по умолчанию `700` |
+| `OPENROUTER_HTTP_REFERER` | необязательный заголовок OpenRouter |
+| `ANTHROPIC_API_KEY` | ключ Anthropic (если `AI_PROVIDER=anthropic`) |
+| `ANTHROPIC_MODEL` | по умолчанию `claude-sonnet-4-5` |
+
+### WhatsApp
+
+| Переменная | Назначение |
+|---|---|
+| `WHATSAPP_PROVIDER` | `mock` или `cloud` |
+| `WHATSAPP_ACCESS_TOKEN` | постоянный токен System User |
+| `WHATSAPP_PHONE_NUMBER_ID` | ID номера в Cloud API |
+| `WHATSAPP_VERIFY_TOKEN` | ваш секрет для GET-верификации webhook |
+| `WHATSAPP_APP_SECRET` | App Secret для проверки подписи |
+| `WHATSAPP_API_VERSION` | версия Graph API, по умолчанию `v21.0` |
+| `WHATSAPP_VERIFY_SIGNATURE` | `true` обязателен в production |
+
+Правила:
+
+- `.env` не коммитится.
+- В `production` mock-провайдеры запрещены, подпись обязательна.
+- Пароль БД и токены не выводятся в логи.
+- Телефоны, имена и тексты сообщений не пишутся в логи.
+
+## Локальный запуск (mock, без Meta и Anthropic)
+
+```bash
+cd real_estate_assistant
+cp .env.example .env
+docker compose up -d --build
+docker compose ps
+curl -s http://127.0.0.1:8001/health
+```
+
+Отправить тестовое входящее сообщение:
+
+```bash
+python3 scripts/send_test_webhook.py
+docker compose logs -f worker
+```
+
+Проверить результат в БД:
+
+```bash
+docker compose exec db psql -U real_estate -d real_estate \
+  -c "select direction, status, left(text, 60) from messages order by created_at;"
+```
+
+Ожидаемо: одно `inbound` и одно `outbound` со статусом `sent`
+(mock-провайдер не обращается к Meta).
+
+Повторная отправка того же webhook не создаёт дубль: событие отбрасывается
+по `dedupe_key`, ответ повторно не отправляется.
+
+### Проверка подписи локально
+
+```bash
+WHATSAPP_VERIFY_SIGNATURE=true WHATSAPP_APP_SECRET=test-secret \
+  docker compose up -d --build
+
+python3 scripts/send_test_webhook.py
+```
+
+Проверка через публичный домен (подпись берётся из `.env`):
+
+```bash
+python3 scripts/send_test_webhook.py \
+  --url https://hansslanda.ru/webhooks/whatsapp
+```
+
+## Подключение реального WhatsApp
+
+1. Создайте приложение в Meta for Developers и добавьте продукт
+   **WhatsApp Business Platform (Cloud API)**.
+2. Получите `WABA ID`, `PHONE_NUMBER_ID` и постоянный токен System User
+   с доступом к `whatsapp_business_messaging`.
+3. Возьмите `App Secret` приложения (Settings → Basic).
+4. Придумайте `WHATSAPP_VERIFY_TOKEN` — это не токен Meta, а ваш секрет
+   для проверки webhook.
+5. Заполните `.env`:
+
+```dotenv
+APP_ENV=production
+AI_PROVIDER=openrouter
+OPENROUTER_API_KEY=...
+OPENROUTER_MODEL=deepseek/deepseek-v4.1-flash-1017
+WHATSAPP_PROVIDER=cloud
+WHATSAPP_ACCESS_TOKEN=...
+WHATSAPP_PHONE_NUMBER_ID=...
+WHATSAPP_VERIFY_TOKEN=...
+WHATSAPP_APP_SECRET=...
+WHATSAPP_VERIFY_SIGNATURE=true
+```
+
+6. Поднимите сервис на публичном HTTPS-домене (TLS обязателен для Meta).
+7. В Meta укажите Callback URL:
+
+```
+https://hansslanda.ru/webhooks/whatsapp
+```
+
+и тот же `WHATSAPP_VERIFY_TOKEN`. Подпишитесь на поле `messages`.
+8. Отправьте сообщение на подключённый номер и проверьте:
+
+```bash
+docker compose logs -f api worker
+```
+
+Требования Meta, которые нужно учитывать:
+
+- отвечать на webhook быстро (сервис делает это сразу, обработка — в worker);
+- свободный текст можно отправлять только в пределах 24-часового окна
+  после сообщения клиента; вне окна нужны утверждённые шаблоны
+  (в текущей версии не реализованы);
+- номер должен быть выделенным и не использоваться в обычном WhatsApp;
+- шаблоны и display name проходят модерацию Meta.
+
+## Текущее развёртывание
+
+- Домен: `https://hansslanda.ru`
+- Webhook: `https://hansslanda.ru/webhooks/whatsapp`
+- API слушает `127.0.0.1:8001` и доступен Caddy по сети `aitrend_default`
+  под именем `rea-api`.
+- Маршрут добавлен в `/root/aitrend/deploy/Caddyfile` (рядом сохранён
+  backup). Остальные пути домена по-прежнему идут в старое приложение.
+- Публичный доступ открыт только к `/webhooks/whatsapp`; подпись Meta
+  обязательна.
+
+Тестовый номер задаётся в Meta/WABA и не хранится в репозитории. API отправляет сообщения через `WHATSAPP_PHONE_NUMBER_ID`, а не через сырой номер.
+
+## Безопасность репозитория
+
+- `.env` и локальные секреты не коммитятся.
+- В репозитории нет API-ключей, токенов, приватных ключей и реальных номеров.
+- Для публичной демонстрации используйте только тестовые значения.
+- Green-API и Evolution API — неофициальные шлюзы WhatsApp Web, только для демо.
+
+## Тесты
+
+```bash
+docker build --target test -t real-estate-assistant:test .
+docker run --rm real-estate-assistant:test
+```
+
+Покрыто: health, верификация webhook, отклонение неверной подписи,
+HMAC round-trip, парсинг payload и дедупликация по `wamid`.
+
+## Миграции
+
+API при старте выполняет `alembic upgrade head` (см. `docker/entrypoint.sh`).
+Вручную:
+
+```bash
+docker compose run --rm api alembic upgrade head
+docker compose run --rm api alembic current
+```
+
+## Безопасность
+
+- Подпись Meta проверяется до записи события в БД.
+- Повторные события от Meta не обрабатываются дважды.
+- Ответы идемпотентны по ключу `reply:<wamid>`.
+- Логи структурированные, без PII и тел сообщений.
+- Секреты — только в env; `DATABASE_URL` обёрнут в `SecretStr`.
+- API слушает только `127.0.0.1`; PostgreSQL наружу не публикуется.
+- Контейнеры работают от непривилегированного пользователя.
+
+## Ограничения текущей версии
+
+- Нет квалификации, handoff и базы знаний — ассистент только ведёт диалог.
+- Нет шаблонов и инициативных сообщений вне 24-часового окна.
+- Текст сообщений хранится в БД в открытом виде (нужно шифрование).
+- Один worker; при горизонтальном масштабировании нужна проверка
+  сериализации по диалогу.
+- Нет CRM и базы объектов.
