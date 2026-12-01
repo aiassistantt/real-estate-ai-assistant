@@ -25,13 +25,15 @@
     "source_url": "https://www.property24.com/for-sale/crofters-valley/noordhoek/western-cape/9083/117780545",
     "doc_type": "listing",
     "language": "en",
-    "content": "External listing example from Property24, not the agency's own inventory. Property type: house (not a villa). Five-bedroom house for sale in Crofters Valley, Noordhoek, Western Cape. Asking price R 18,900,000 (ZAR). Five bedrooms, three bathrooms, two garages, two parking spaces, erf 4,620 square metres, floor size 450 square metres. Features include a pool, study, pet-friendly status and valley/ocean views. Listing number 117780545, listed 3 November 2026. Availability and price are subject to confirmation by the listing agent or Regina. Do not claim the property is still available."
+    "content": "External listing example from Property24, not the agency's own inventory. Property type: house (not a villa). Five-bedroom house for sale in Crofters Valley, Noordhoek, Western Cape. Asking price R 18,900,000 (ZAR). Five bedrooms, three bathrooms, two garages, two parking spaces, erf 4,620 square metres, floor size 450 square metres. Features include a pool, study, pet-friendly status and valley/ocean views. Listing number 117780545, listed 3 November 2026. Availability and price are subject to confirmation by the listing agent or Regina. Do not claim the property is still available.",
+    "valid_days": 30
   },
   {
     "title": "PropertyFinder listing 156002575 - Al Andalus Tower A",
     "source_url": "https://www.propertyfinder.ae/en/plp/rent/apartment-for-rent-dubai-jumeirah-golf-estates-al-andalus-al-andalus-tower-a-156002575.html",
     "doc_type": "listing",
     "language": "en",
-    "content": "External listing reference: apartment for rent in Al Andalus Tower A, Jumeirah Golf Estates, Dubai, listing 156002575. Price, size, bedroom count and availability were not imported because the source page blocked automated access. Treat these details as unverified and ask Regina or check the source before quoting anything."
+    "content": "External listing from PropertyFinder, not the agency's own inventory. Golf View | Penthouse | View Today. Location: Al Andalus Tower A, Al Andalus, Jumeirah Golf Estates, Dubai. Deal type: rent. Property type: apartment. Price: 300,000 AED per year. Bedrooms: 4. Bathrooms: 5. Size: 2,340 sqft. Amenities: children's play area, central A/C, covered parking, security, shared pool, built-in wardrobes, shared gym, balcony. Reference: MRP-R-1418. Price and availability are subject to confirmation by the source or Regina. Do not claim the property is still available.",
+    "valid_days": 30
   }
 ]

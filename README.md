@@ -20,7 +20,8 @@ Backend AI-ассистента для агентства недвижимост
 - детерминированный rule-based скоринг hot/warm/cold;
 - передача Регине с остановкой бота и ручным resume;
 - база знаний с PostgreSQL full-text retrieval и grounded-ответами;
-- Telegram-бот с тем же AI, слотами, скорингом, handoff и KB.
+- Telegram-бот с тем же AI, слотами, скорингом, handoff и KB;
+- импорт листингов из Apify dataset/actor/task в KB.
 
 Квалификация, скоринг и handoff подключены к демо-каналу Green-API. Официальный
 Meta-worker остаётся transport-слоем и переключается на тот же pipeline после
@@ -107,6 +108,7 @@ real_estate_assistant/
 │   ├── db/                      # Base, engine, session
 │   ├── integrations/
 │   │   ├── ai/                  # Anthropic + mock, system prompt
+│   │   ├── apify.py             # Apify dataset/actor import helpers
 │   │   └── whatsapp/            # Cloud client + mock, parser, signature
 │   ├── domain/                  # slots, scoring, KB chunking/search
 │   ├── models/                  # contacts, conversations, messages, leads, slots, handoffs, KB
@@ -117,7 +119,7 @@ real_estate_assistant/
 ├── alembic/                     # миграции (0001, 0002)
 ├── data/knowledge/seed.json     # KB seed: правила, процессы, листинги
 ├── docker/entrypoint.sh         # alembic upgrade + запуск API
-├── scripts/                     # seed_knowledge, handoff_admin, test webhook
+├── scripts/                     # seed_knowledge, handoff_admin, apify_import, test webhook
 ├── tests/
 ├── Dockerfile                   # runtime / test
 ├── docker-compose.yml           # api + worker + PostgreSQL
@@ -169,7 +171,58 @@ cp .env.example .env
 | `QUALIFICATION_WARM_THRESHOLD` | порог warm, по умолчанию `40` |
 | `KB_TOP_K` | сколько чанков KB передавать в LLM, по умолчанию `5` |
 
-### Telegram
+### Apify
+
+| Переменная | Назначение |
+|---|---|
+| `APIFY_API_TOKEN` | токен Apify для `scripts/apify_import.py`; необязателен для локального JSON |
+
+### Импорт Apify
+
+Скрипт `scripts/apify_import.py` забирает items из Apify dataset, actor run
+или task run, нормализует листинги и загружает их в KB.
+
+```bash
+cd /root/real_estate_assistant
+# 1. Впиши APIFY_API_TOKEN в .env
+# 2. Сначала dry-run:
+docker compose run --rm --no-deps --entrypoint python greenapi-bridge \
+  scripts/apify_import.py --dataset-id <dataset_id> --limit 20 --dry-run
+
+# 3. Импорт:
+docker compose run --rm --no-deps --entrypoint python greenapi-bridge \
+  scripts/apify_import.py --dataset-id <dataset_id> --limit 20
+```
+
+Другие режимы:
+
+```bash
+# Actor
+scripts/apify_import.py --actor-id user~actor --input @input.json
+
+# Task
+scripts/apify_import.py --task-id <task_id>
+
+# Локальный JSON-массив items (без Apify-токена)
+scripts/apify_import.py --items-file /path/items.json --dry-run
+```
+
+Что сохраняется:
+
+- title, location, city, deal type, property type;
+- price и currency, bedrooms, bathrooms, size, amenities;
+- reference и source URL;
+- `valid_until` по умолчанию 7 дней (`--valid-days`).
+
+Что **не** сохраняется: контакты брокера/агента, email, телефон и полное
+описание листинга. В KB попадают только факты и пометка, что это внешний
+источник, а цена/доступность требуют подтверждения.
+
+Важно: Apify — инструмент, а не разрешение на парсинг. Используй только те
+данные и источники, на которые у агентства есть право. Не храни PII брокеров
+и не копируй описания/фото целиком.
+
+## Telegram
 
 | Переменная | Назначение |
 |---|---|
@@ -379,9 +432,12 @@ docker compose run --rm api alembic current
   неофициальные демо-каналы, не для production.
 - KB использует PostgreSQL FTS, а не embeddings; для большого корпуса нужен
   pgvector или внешняя vector DB.
-- Property24-листинг импортирован вручную; PropertyFinder заблокировал
-  автоматический доступ, поэтому его данные помечены как непроверенные.
+- Property24-листинг импортирован вручную; PropertyFinder блокирует прямой
+  scraping, но объект 156002575 импортирован из структурированного JSON
+  и помечен как внешний, с `valid_until`.
 - Нет автоматического парсера порталов, CRM, базы объектов и админ-панели.
+- Apify-импорт пакетный, без планировщика; маппинг полей покрывает
+  распространённые схемы, но actor-специфичные поля могут требовать правки.
 - Нет шаблонов и инициативных сообщений вне 24-часового окна.
 - Текст сообщений хранится в БД в открытом виде (нужно шифрование).
 - Handoff-уведомление в WhatsApp отправляется только при заданном

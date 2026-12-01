@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -22,6 +23,12 @@ def main() -> int:
     documents = json.loads(SEED_PATH.read_text(encoding="utf-8"))
     with SessionLocal() as session:
         for item in documents:
+            valid_days = item.get("valid_days")
+            valid_until = (
+                datetime.now(UTC) + timedelta(days=int(valid_days))
+                if valid_days
+                else None
+            )
             ingest_document(
                 session,
                 title=item["title"],
@@ -30,6 +37,7 @@ def main() -> int:
                 doc_type=item.get("doc_type", "note"),
                 language=item.get("language", "en"),
                 extra=item.get("extra") or {},
+                valid_until=valid_until,
             )
     print(f"seeded documents: {len(documents)}")
     return 0

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import delete, or_, select, text
@@ -46,6 +47,8 @@ def ingest_document(
     doc_type: str = "note",
     language: str = "en",
     extra: dict[str, Any] | None = None,
+    valid_from: datetime | None = None,
+    valid_until: datetime | None = None,
 ) -> KnowledgeDocument:
     document = None
     if source_url:
@@ -62,6 +65,8 @@ def ingest_document(
             language=language,
             content=content,
             extra=extra or {},
+            valid_from=valid_from,
+            valid_until=valid_until,
         )
         session.add(document)
         session.flush()
@@ -71,6 +76,8 @@ def ingest_document(
         document.doc_type = doc_type
         document.language = language
         document.extra = extra or {}
+        document.valid_from = valid_from
+        document.valid_until = valid_until
         session.execute(
             delete(KnowledgeChunk).where(
                 KnowledgeChunk.document_id == document.id
@@ -107,6 +114,7 @@ def search(session: Session, query: str, limit: int = 5) -> list[dict[str, Any]]
             JOIN knowledge_documents kd ON kd.id = kc.document_id
             WHERE to_tsvector('simple', kc.content)
                   @@ websearch_to_tsquery('simple', :q)
+              AND (kd.valid_until IS NULL OR kd.valid_until > now())
             ORDER BY rank DESC
             LIMIT :limit
             """
@@ -125,7 +133,12 @@ def search(session: Session, query: str, limit: int = 5) -> list[dict[str, Any]]
     ]
     fallback = session.scalars(
         select(KnowledgeChunk)
-        .where(or_(*filters))
+        .join(KnowledgeDocument, KnowledgeDocument.id == KnowledgeChunk.document_id)
+        .where(
+            or_(*filters),
+            (KnowledgeDocument.valid_until.is_(None))
+            | (KnowledgeDocument.valid_until > datetime.now().astimezone()),
+        )
         .limit(limit)
     ).all()
     result = []
