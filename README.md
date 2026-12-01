@@ -19,7 +19,8 @@ Backend AI-ассистента для агентства недвижимост
 - сбор слотов: город, аренда/покупка, тип, бюджет, валюта, срок, цель;
 - детерминированный rule-based скоринг hot/warm/cold;
 - передача Регине с остановкой бота и ручным resume;
-- база знаний с PostgreSQL full-text retrieval и grounded-ответами.
+- база знаний с PostgreSQL full-text retrieval и grounded-ответами;
+- Telegram-бот с тем же AI, слотами, скорингом, handoff и KB.
 
 Квалификация, скоринг и handoff подключены к демо-каналу Green-API. Официальный
 Meta-worker остаётся transport-слоем и переключается на тот же pipeline после
@@ -30,6 +31,7 @@ Meta-worker остаётся transport-слоем и переключается 
 - **Meta Cloud API** — официальный production-путь. Требует верификацию бизнеса Meta.
 - **Green-API bridge** — демо-канал через WhatsApp Web, неофициальный, только для теста.
 - **Evolution API bridge** — локальный демо-стенд, неофициальный, только для теста.
+- **Telegram bot** — официальный Bot API, long polling, тот же qualification pipeline.
 
 Официальная интеграция не удалена и остаётся production-путём. Демо-каналы
 подключаются отдельными bridge-сервисами и не меняют код Meta-интеграции.
@@ -109,6 +111,7 @@ real_estate_assistant/
 │   ├── domain/                  # slots, scoring, KB chunking/search
 │   ├── models/                  # contacts, conversations, messages, leads, slots, handoffs, KB
 │   ├── services/dialogue.py     # qualification pipeline
+│   ├── telegram_bot.py          # Telegram long-polling channel
 │   ├── services/inbound.py      # Meta transport worker
 │   └── workers/worker.py        # durable queue consumer
 ├── alembic/                     # миграции (0001, 0002)
@@ -165,6 +168,13 @@ cp .env.example .env
 | `QUALIFICATION_HOT_THRESHOLD` | порог hot, по умолчанию `70` |
 | `QUALIFICATION_WARM_THRESHOLD` | порог warm, по умолчанию `40` |
 | `KB_TOP_K` | сколько чанков KB передавать в LLM, по умолчанию `5` |
+
+### Telegram
+
+| Переменная | Назначение |
+|---|---|
+| `TELEGRAM_BOT_TOKEN` | токен от BotFather; без него сервис ждёт и не падает |
+| `REGINA_TELEGRAM_CHAT_ID` | chat id Регины для handoff-карточек; необязательно |
 
 ### WhatsApp
 
@@ -298,6 +308,41 @@ docker compose logs -f api worker
 - Для публичной демонстрации используйте только тестовые значения.
 - Green-API и Evolution API — неофициальные шлюзы WhatsApp Web, только для демо.
 
+## Telegram
+
+Telegram-бот использует **официальный Bot API** и long polling, поэтому
+публичный webhook и правки Caddy не нужны. Он работает на том же pipeline,
+что и WhatsApp: слоты, скоринг, handoff, KB и общая PostgreSQL.
+
+### Запуск
+
+1. Создай бота у **@BotFather** и получи токен.
+2. Впиши в `.env`:
+   ```dotenv
+   TELEGRAM_BOT_TOKEN=...
+   ```
+3. Перезапусти только бота:
+   ```bash
+   cd /root/real_estate_assistant
+   docker compose up -d --force-recreate telegram-bot
+   docker compose logs -f telegram-bot
+   ```
+4. Открой бота в Telegram и отправь `/start`.
+
+Для handoff-уведомлений Регине можно указать её Telegram chat id:
+```dotenv
+REGINA_TELEGRAM_CHAT_ID=...
+```
+Без него handoff сохраняется в БД и доступен через `handoff_admin.py`.
+Chat id можно узнать через `@userinfobot` или из контакта `tg:<chat_id>` в БД.
+
+### Ограничения Telegram-канала
+
+- Только личные чаты и текстовые сообщения.
+- Один poller на токен; второй экземпляр получит `409 Conflict`.
+- Медиа, голосовые и группы пока не обрабатываются.
+- Токен хранится только в локальном `.env`, не в git.
+
 ## Тесты
 
 ```bash
@@ -341,3 +386,5 @@ docker compose run --rm api alembic current
 - Текст сообщений хранится в БД в открытом виде (нужно шифрование).
 - Handoff-уведомление в WhatsApp отправляется только при заданном
   `REGINA_WHATSAPP_NUMBER`; иначе карточка хранится в БД.
+- Telegram-канал использует long polling и обрабатывает только личные
+  текстовые сообщения; один poller на токен.

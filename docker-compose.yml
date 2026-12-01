@@ -205,6 +205,25 @@ services:
           - greenapi-bridge
     restart: unless-stopped
 
+  telegram-bot:
+    build:
+      context: .
+      target: runtime
+    init: true
+    command: ["python", "-m", "app.telegram_bot"]
+    environment:
+      <<: *app-environment
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      REGINA_TELEGRAM_CHAT_ID: ${REGINA_TELEGRAM_CHAT_ID:-}
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - internal
+    healthcheck:
+      disable: true
+    restart: unless-stopped
+
 volumes:
   pgdata:
     name: real-estate-assistant-pgdata
