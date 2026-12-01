@@ -11,6 +11,7 @@ import logging
 import os
 import signal
 import time
+from collections import deque
 from dataclasses import dataclass
 from types import FrameType
 from typing import Any
@@ -36,6 +37,22 @@ WELCOME_RU = (
 WELCOME_EN = (
     "Hello! I am Regina's AI real estate assistant for Dubai and Cape Town."
 )
+HELP_RU = (
+    "Я AI-ассистент Регины, не человек и не Регина. Помогаю с арендой и покупкой "
+    "недвижимости в Дубае и Кейптауне. Соберу город, тип сделки, объект, бюджет, "
+    "срок и цель. Если нужен человек — передам запрос Регине."
+)
+HELP_EN = (
+    "I am Regina's AI assistant, not a human and not Regina. I help with renting "
+    "and buying property in Dubai and Cape Town. I will collect the city, deal "
+    "type, property type, budget, timeline and purpose. If you need a human, I "
+    "will pass the request to Regina."
+)
+MAX_INPUT_CHARS = 4000
+RATE_LIMIT_MAX = 10
+RATE_LIMIT_WINDOW_SECONDS = 60
+
+_recent_messages: dict[int, deque[float]] = {}
 
 _stopping = False
 
@@ -78,6 +95,17 @@ def extract_message(update: dict[str, Any]) -> TelegramMessage | None:
     )
 
 
+def _rate_limited(chat_id: int) -> bool:
+    now = time.monotonic()
+    queue = _recent_messages.setdefault(chat_id, deque())
+    while queue and now - queue[0] > RATE_LIMIT_WINDOW_SECONDS:
+        queue.popleft()
+    if len(queue) >= RATE_LIMIT_MAX:
+        return True
+    queue.append(now)
+    return False
+
+
 def _send(client: httpx.Client, chat_id: int, text: str) -> int | None:
     try:
         response = client.post(
@@ -105,12 +133,22 @@ def _handle_update(client: httpx.Client, update: dict[str, Any]) -> None:
     if message is None:
         return
 
-    is_start = message.text.startswith("/start")
+    text = message.text[:MAX_INPUT_CHARS]
     language = "ru" if (message.language_code or "").startswith("ru") else "en"
+
+    if text.strip() == "/help":
+        _send(client, message.chat_id, HELP_RU if language == "ru" else HELP_EN)
+        return
+
+    if _rate_limited(message.chat_id):
+        logger.warning("telegram_rate_limited")
+        return
+
+    is_start = text.startswith("/start")
     effective_text = (
         ("Здравствуйте" if language == "ru" else "Hello")
         if is_start
-        else message.text
+        else text
     )
 
     with SessionLocal() as session:

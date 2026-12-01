@@ -15,6 +15,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.domain.guardrails import sanitize_reply
 from app.domain.knowledge import search
 from app.domain.qualification import (
     SLOT_ORDER,
@@ -363,7 +364,7 @@ def process_inbound(
                     notes=card,
                 )
             )
-        reply = _handoff_reply(language)
+        reply = sanitize_reply(_handoff_reply(language), language)
         outbound = _create_outbound(
             session, conversation, message_id, reply, now
         )
@@ -404,6 +405,8 @@ def process_inbound(
             if language == "ru"
             else "Thanks, I have the key details. Regina will follow up with you."
         )
+
+    reply = sanitize_reply(reply, language)
 
     if next_key:
         _mark_asked(session, lead, next_key, now)
