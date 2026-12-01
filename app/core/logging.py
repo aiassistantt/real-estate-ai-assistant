@@ -96,10 +96,16 @@ def configure_logging(level: str | None = None) -> None:
     root.addHandler(handler)
     root.setLevel(log_level)
 
-    for noisy_logger in ("uvicorn.access", "uvicorn.error", "httpx", "httpcore"):
+    for noisy_logger in ("uvicorn.access", "uvicorn.error"):
         logging.getLogger(noisy_logger).handlers.clear()
         logging.getLogger(noisy_logger).propagate = True
         logging.getLogger(noisy_logger).setLevel(log_level)
+
+    # httpx logs full URLs at INFO; URLs may contain bot/API tokens.
+    for noisy_logger in ("httpx", "httpcore"):
+        logging.getLogger(noisy_logger).handlers.clear()
+        logging.getLogger(noisy_logger).propagate = True
+        logging.getLogger(noisy_logger).setLevel(logging.WARNING)
 
     # Never log SQL statements or bound parameters: they contain PII.
     sqlalchemy_logger = logging.getLogger("sqlalchemy.engine")

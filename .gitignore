@@ -46,3 +46,10 @@ id_ed25519*
 backups/
 *.bak
 *.orig
+
+# Editor swap files
+*.swp
+*.swo
+*.swx
+.*.swp
+*~
