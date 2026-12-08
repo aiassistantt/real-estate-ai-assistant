@@ -1,4 +1,4 @@
-from app.integrations.apify import listing_content, normalize_item
+from app.integrations.apify import listing_content, listing_extra, normalize_item
 
 
 def _item():
@@ -27,6 +27,14 @@ def _item():
             "email": "broker@example.com",
         },
         "description": "A very long copyrighted listing description.",
+        "images": {
+            "property": [
+                {
+                    "small": "https://images.example.com/small.jpg",
+                    "full": "https://images.example.com/full.jpg",
+                }
+            ]
+        },
     }
 
 
@@ -44,6 +52,7 @@ def test_normalize_apify_item() -> None:
     assert listing.size_unit == "sqft"
     assert listing.reference == "MRP-R-1418"
     assert "Balcony" in listing.amenities
+    assert listing.image_urls[0] == "https://images.example.com/full.jpg"
 
 
 def test_content_excludes_broker_contacts_and_description() -> None:
@@ -80,3 +89,16 @@ def test_cape_town_listing_detection() -> None:
     assert listing.deal_type == "buy"
     assert listing.currency == "ZAR"
     assert listing.price == 18_900_000
+
+
+def test_furnished_normalization() -> None:
+    item = _item()
+    item["furnished"] = "NO"
+    listing = normalize_item(item)
+    assert listing is not None
+    assert listing.furnished is False
+    extra = listing_extra(listing)
+    assert extra["furnished"] is False
+    assert extra["bedrooms"] == 4
+    assert extra["location"].startswith("Al Andalus Tower A")
+    assert extra["price_period"] == "year"

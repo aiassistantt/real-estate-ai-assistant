@@ -1,5 +1,8 @@
 # Real Estate AI Assistant — WhatsApp + AI
 
+> Для заказчика: простая инструкция и чек-лист — [`docs/OWNER_GUIDE_RU.md`](docs/OWNER_GUIDE_RU.md).
+> Структура проекта — [`docs/PROJECT_STRUCTURE.md`](docs/PROJECT_STRUCTURE.md).
+
 Backend AI-ассистента для агентства недвижимости (Дубай / Кейптаун).
 Ассистент принимает сообщения через официальный WhatsApp Business Cloud API
 и демо-шлюзы, отвечает через OpenRouter (DeepSeek) и хранит историю диалога
@@ -20,8 +23,9 @@ Backend AI-ассистента для агентства недвижимост
 - детерминированный rule-based скоринг hot/warm/cold;
 - передача Регине с остановкой бота и ручным resume;
 - база знаний с PostgreSQL full-text retrieval и grounded-ответами;
-- Telegram-бот с тем же AI, слотами, скорингом, handoff и KB;
-- импорт листингов из Apify dataset/actor/task в KB.
+- Telegram-бот: agent search по объектам, память критериев, фото и похожие варианты;
+- импорт листингов из Apify dataset/actor/task в KB;
+- agent mode в Telegram: criteria memory + live Property24/PropertyFinder search.
 
 Квалификация, скоринг и handoff подключены к демо-каналу Green-API. Официальный
 Meta-worker остаётся transport-слоем и переключается на тот же pipeline после
@@ -32,10 +36,42 @@ Meta-worker остаётся transport-слоем и переключается 
 - **Meta Cloud API** — официальный production-путь. Требует верификацию бизнеса Meta.
 - **Green-API bridge** — демо-канал через WhatsApp Web, неофициальный, только для теста.
 - **Evolution API bridge** — локальный демо-стенд, неофициальный, только для теста.
-- **Telegram bot** — официальный Bot API, long polling, тот же qualification pipeline.
+- **Telegram bot** — официальный Bot API, long polling, agent search для всех личных чатов.
 
 Официальная интеграция не удалена и остаётся production-путём. Демо-каналы
 подключаются отдельными bridge-сервисами и не меняют код Meta-интеграции.
+
+## Agent mode (поиск для Регины)
+
+Режим Telegram для агентского поиска. По умолчанию включён для **всех личных
+чатов** (`TELEGRAM_AGENT_FOR_ALL=true`), чтобы любой пользователь мог открыть
+бота и проверить функции. Ограничить доступ можно через
+`TELEGRAM_AGENT_FOR_ALL=false` + `TELEGRAM_AGENT_USER_IDS` (CSV Telegram user id).
+Критерии можно писать свободным текстом, бот запоминает последний запрос.
+
+- город: `Дубай` / `Кейптаун`;
+- сделка: аренда / покупка;
+- тип, спальни, бюджет, валюта, мебель, районы;
+- если валюта не указана, она подставляется по городу: AED для Дубая, ZAR для Кейптауна;
+- для аренды в ответе явно указывается период: цена за год (Дубай) или за месяц (Кейптаун);
+- если точного варианта нет, бот предлагает конкретные изменения: поднять бюджет,
+  снизить спальни, расширить район или убрать фильтр по мебели;
+- короткие уточнения: «а теперь до 600к», «только с мебелью»;
+- ответ содержит краткое описание, тип, спальни, санузлы, площадь, мебель, цену, локацию и ссылку;
+- бот присылает по 2 варианта; кнопка «Ещё варианты» или слово «ещё» показывает следующие;
+- если точных совпадений нет, бот показывает ближайшие варианты со ссылками;
+- под результатами есть кнопки «Фото 1», «Фото 2»; по нажатию бот скачивает фото
+  и загружает его в Telegram (без горячих ссылок), с описанием, ценой и ссылкой;
+- фото можно запросить текстом: «фото 2», «покажи фото второго»;
+- `/reset` очищает память, `/help` показывает подсказку.
+
+Источники: Кейптаун — публичные страницы Property24; Дубай — PropertyFinder
+через Apify actor (`APIFY_PROPERTYFINDER_ACTOR`, по умолчанию
+`gDdqCZ03A7fswRbCa`). Цена и доступность всегда требуют подтверждения.
+Прямой парсинг PropertyFinder не используется: сайт отдаёт CloudFront 202/403.
+На бесплатном плане Apify доступно 5 запусков actor в сутки; успешные
+результаты кешируются в процессе на 6 часов. Для production нужен платный
+план Apify или другой источник.
 
 ## Квалификация, скоринг, handoff и KB
 
@@ -116,10 +152,11 @@ real_estate_assistant/
 │   ├── telegram_bot.py          # Telegram long-polling channel
 │   ├── services/inbound.py      # Meta transport worker
 │   └── workers/worker.py        # durable queue consumer
-├── alembic/                     # миграции (0001, 0002)
+├── alembic/                     # миграции (0001–0005)
 ├── data/knowledge/seed.json     # KB seed: правила, процессы, листинги
 ├── docker/entrypoint.sh         # alembic upgrade + запуск API
 ├── scripts/                     # seed_knowledge, handoff_admin, apify_import, test webhook
+├── docs/                        # инструкция заказчику и структура
 ├── tests/
 ├── Dockerfile                   # runtime / test
 ├── docker-compose.yml           # api + worker + PostgreSQL
@@ -167,6 +204,9 @@ cp .env.example .env
 | Переменная | Назначение |
 |---|---|
 | `REGINA_WHATSAPP_NUMBER` | номер Регины для handoff-уведомления; пусто = только запись в БД |
+| `TELEGRAM_AGENT_USER_IDS` | CSV Telegram user id для agent search, если `TELEGRAM_AGENT_FOR_ALL=false` |
+| `TELEGRAM_AGENT_FOR_ALL` | Включить agent search для всех личных чатов, по умолчанию `true` |
+| `TELEGRAM_HANDOFF_KEEP_ACTIVE` | Не останавливать Telegram-бота после handoff, по умолчанию `true` |
 | `QUALIFICATION_HOT_THRESHOLD` | порог hot, по умолчанию `70` |
 | `QUALIFICATION_WARM_THRESHOLD` | порог warm, по умолчанию `40` |
 | `KB_TOP_K` | сколько чанков KB передавать в LLM, по умолчанию `5` |
@@ -175,7 +215,8 @@ cp .env.example .env
 
 | Переменная | Назначение |
 |---|---|
-| `APIFY_API_TOKEN` | токен Apify для `scripts/apify_import.py`; необязателен для локального JSON |
+| `APIFY_API_TOKEN` | токен Apify для импорта и PropertyFinder search |
+| `APIFY_PROPERTYFINDER_ACTOR` | actor для поиска Дубая, по умолчанию `gDdqCZ03A7fswRbCa` |
 
 ### Защита AI
 
@@ -200,9 +241,14 @@ Post-generation guardrails (`app/domain/guardrails.py`):
 
 Telegram дополнительно:
 
-- только личные чаты и текст;
+- принимаются все личные чаты; отдельного allowlist для клиентов нет;
+- группы игнорируются, чтобы бот не отвечал в общих чатах без явного упоминания;
 - лимит 10 сообщений в минуту на чат;
 - максимум 4 000 символов входящего сообщения;
+- при handoff бот по умолчанию **не замолкает** (`TELEGRAM_HANDOFF_KEEP_ACTIVE=true`),
+  а продолжает отвечать; Регина всё равно получает карточку лида;
+- при старте бот автоматически возобновляет Telegram-диалоги, которые были
+  остановлены старым handoff-правилом;
 - `/help` объясняет роль ассистента.
 
 ## Импорт Apify
@@ -454,6 +500,15 @@ docker compose run --rm api alembic current
 - Секреты — только в env; `DATABASE_URL` обёрнут в `SecretStr`.
 - API слушает только `127.0.0.1`; PostgreSQL наружу не публикуется.
 - Контейнеры работают от непривилегированного пользователя.
+
+## Текущий этап
+
+- Активный канал — **Telegram** (long polling).
+- WhatsApp, Green-API и Evolution остановлены до ротации токенов.
+- Для Telegram-only в `.env`: `APP_ENV=local`, `WHATSAPP_PROVIDER=mock`,
+  `AI_PROVIDER=openrouter` + новый `OPENROUTER_API_KEY`, новый
+  `TELEGRAM_BOT_TOKEN`.
+- KB содержит оба внешних листинга; цена/доступность требуют подтверждения.
 
 ## Ограничения текущей версии
 

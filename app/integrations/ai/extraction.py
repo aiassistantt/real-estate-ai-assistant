@@ -20,7 +20,7 @@ Return ONLY a JSON object with these keys:
 {
   "city": "dubai" | "cape_town" | "unknown",
   "deal_type": "rent" | "buy" | "unknown",
-  "property_type": "apartment" | "villa" | "townhouse" | "office" | "land" | "unknown",
+  "property_type": "apartment" | "villa" | "townhouse" | "house" | "office" | "land" | "unknown",
   "budget_min": number | null,
   "budget_max": number | null,
   "currency": "AED" | "ZAR" | "USD" | "EUR" | "RUB" | "unknown",
@@ -75,6 +75,8 @@ def _regex_extract(text: str) -> dict[str, Any]:
         result["property_type"] = "villa"
     elif any(x in value for x in ("таунхаус", "townhouse")):
         result["property_type"] = "townhouse"
+    elif any(x in value for x in ("дом", "house")):
+        result["property_type"] = "house"
     elif any(x in value for x in ("офис", "office")):
         result["property_type"] = "office"
     elif any(x in value for x in ("участок", "land", "plot")):
@@ -97,14 +99,17 @@ def _regex_extract(text: str) -> dict[str, Any]:
 
     if any(x in value for x in ("сразу", "немедленно", "immediate")):
         result["timeline"] = "immediate"
-    elif any(x in value for x in ("месяц", "30 дн", "30 day", "month")):
-        result["timeline"] = "30_days"
     elif any(x in value for x in ("1-3", "1–3", "2-3", "3 месяц", "3 month")):
         result["timeline"] = "1_3_months"
-    elif any(x in value for x in ("3-6", "3–6", "6 месяц", "6 month")):
+    elif any(x in value for x in ("3-6", "3–6")):
         result["timeline"] = "3_6_months"
-    elif any(x in value for x in ("6+", "год", "year", "позже")):
+    elif any(
+        x in value
+        for x in ("6+", "6 месяц", "6 month", "полгода", "пол года", "год", "year", "позже")
+    ):
         result["timeline"] = "6_plus"
+    elif any(x in value for x in ("месяц", "30 дн", "30 day", "month")):
+        result["timeline"] = "30_days"
 
     if "инвест" in value or "invest" in value:
         result["purpose"] = "investment"

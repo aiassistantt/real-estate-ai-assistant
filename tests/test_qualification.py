@@ -25,9 +25,16 @@ def test_merge_does_not_erase_known_values() -> None:
     assert changed == ["deal_type"]
 
 
-def test_next_slot_never_repeats_asked_question() -> None:
+def test_next_slot_reasks_unanswered_mandatory_city() -> None:
     slots = {
-        "city": {"value": "dubai", "status": "asked", "asked_count": 1},
+        "city": {"value": None, "status": "asked", "asked_count": 1},
+    }
+    assert next_slot(slots) == "city"
+
+
+def test_next_slot_skips_asked_mandatory_after_two_attempts() -> None:
+    slots = {
+        "city": {"value": None, "status": "asked", "asked_count": 2},
     }
     assert next_slot(slots) == "deal_type"
 
@@ -130,3 +137,28 @@ def test_chunking_and_questions() -> None:
     assert chunks
     assert question_for("city", "ru")
     assert question_for("city", "en")
+
+
+def test_regex_extraction_house() -> None:
+    data = _regex_extract("Ищу дом в Кейптауне, бюджет 19 млн ZAR, покупка")
+    assert data["city"] == "cape_town"
+    assert data["deal_type"] == "buy"
+    assert data["property_type"] == "house"
+    assert data["currency"] == "ZAR"
+    assert data["budget_min"] == 19_000_000
+
+
+def test_regex_timeline_six_plus() -> None:
+    data = _regex_extract("готов через 6+ месяцев")
+    assert data["timeline"] == "6_plus"
+
+
+def test_regex_timeline_three_to_six() -> None:
+    data = _regex_extract("решу в течение 3-6 месяцев")
+    assert data["timeline"] == "3_6_months"
+
+
+def test_merge_accepts_canonical_six_plus() -> None:
+    slots, changed = merge_extracted({}, {"timeline": "6_plus"})
+    assert slots["timeline"]["value"] == "6_plus"
+    assert "timeline" in changed

@@ -26,7 +26,20 @@
     "doc_type": "listing",
     "language": "en",
     "content": "External listing example from Property24, not the agency's own inventory. Property type: house (not a villa). Five-bedroom house for sale in Crofters Valley, Noordhoek, Western Cape. Asking price R 18,900,000 (ZAR). Five bedrooms, three bathrooms, two garages, two parking spaces, erf 4,620 square metres, floor size 450 square metres. Features include a pool, study, pet-friendly status and valley/ocean views. Listing number 117780545, listed 3 November 2026. Availability and price are subject to confirmation by the listing agent or Regina. Do not claim the property is still available.",
-    "valid_days": 30
+    "valid_days": 30,
+    "extra": {
+      "city": "cape_town",
+      "deal_type": "buy",
+      "property_type": "house",
+      "price": 18900000,
+      "currency": "ZAR",
+      "bedrooms": 5,
+      "bathrooms": 3,
+      "area": 4620,
+      "area_unit": "m2",
+      "furnished": null,
+      "source": "property24"
+    }
   },
   {
     "title": "PropertyFinder listing 156002575 - Al Andalus Tower A",
@@ -34,6 +47,19 @@
     "doc_type": "listing",
     "language": "en",
     "content": "External listing from PropertyFinder, not the agency's own inventory. Golf View | Penthouse | View Today. Location: Al Andalus Tower A, Al Andalus, Jumeirah Golf Estates, Dubai. Deal type: rent. Property type: apartment. Price: 300,000 AED per year. Bedrooms: 4. Bathrooms: 5. Size: 2,340 sqft. Amenities: children's play area, central A/C, covered parking, security, shared pool, built-in wardrobes, shared gym, balcony. Reference: MRP-R-1418. Price and availability are subject to confirmation by the source or Regina. Do not claim the property is still available.",
-    "valid_days": 30
+    "valid_days": 30,
+    "extra": {
+      "city": "dubai",
+      "deal_type": "rent",
+      "property_type": "apartment",
+      "price": 300000,
+      "currency": "AED",
+      "bedrooms": 4,
+      "bathrooms": 5,
+      "area": 2340,
+      "area_unit": "sqft",
+      "furnished": false,
+      "source": "propertyfinder"
+    }
   }
 ]

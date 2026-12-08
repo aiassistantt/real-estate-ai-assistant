@@ -15,13 +15,20 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.domain.capabilities import (
+    CAPABILITIES_EN,
+    CAPABILITIES_RU,
+    is_capability_question,
+)
 from app.domain.guardrails import sanitize_reply
 from app.domain.knowledge import search
+from app.domain.listings import format_listing_matches, search_known_listings
 from app.domain.qualification import (
     SLOT_ORDER,
     detect_language,
     evaluate,
     handoff_reason,
+    is_answered,
     is_question,
     merge_extracted,
     next_slot,
@@ -277,6 +284,7 @@ def process_inbound(
     message_id: str,
     text: str,
     profile_name: str | None,
+    keep_active_on_handoff: bool = False,
 ) -> ProcessResult:
     now = datetime.now(UTC)
     contact = _get_or_create_contact(session, wa_id, profile_name)
@@ -336,22 +344,51 @@ def process_inbound(
     )
     session.commit()
 
+
+    budget = slot_value(slots, "budget")
+    budget_max = None
+    if isinstance(budget, dict):
+        try:
+            budget_max = float(budget.get("max") or budget.get("min") or 0) or None
+        except (TypeError, ValueError):
+            budget_max = None
+    elif isinstance(budget, (int, float)):
+        budget_max = float(budget)
+
+    matches = search_known_listings(
+        session,
+        city=slot_value(slots, "city"),
+        deal_type=slot_value(slots, "deal_type"),
+        property_type=slot_value(slots, "property_type"),
+        budget_max=budget_max,
+        currency=slot_value(slots, "currency"),
+    )
+    listing_block = format_listing_matches(matches, language)
+
     reason = handoff_reason(score, signals)
     if reason is None and score.temperature == "hot":
         reason = "hot_lead"
+    pending = session.scalar(
+        select(Handoff).where(
+            Handoff.conversation_id == conversation.id,
+            Handoff.status == "pending",
+        )
+    )
+    if reason and keep_active_on_handoff and pending is not None:
+        reason = None
     if reason:
-        conversation.bot_enabled = False
-        conversation.status = "handoff_pending"
+        if keep_active_on_handoff:
+            conversation.bot_enabled = True
+            conversation.status = "active"
+        else:
+            conversation.bot_enabled = False
+            conversation.status = "handoff_pending"
         lead.status = "transferred"
         lead.transferred_at = now
         lead.owner_agent_id = REGINA_WHATSAPP_NUMBER or "regina"
         card = _handoff_card(contact, lead, slots, reason)
-        pending = session.scalar(
-            select(Handoff).where(
-                Handoff.conversation_id == conversation.id,
-                Handoff.status == "pending",
-            )
-        )
+        if listing_block:
+            card = f"{card}\n\n{listing_block}"
         if pending is None:
             session.add(
                 Handoff(
@@ -364,7 +401,10 @@ def process_inbound(
                     notes=card,
                 )
             )
-        reply = sanitize_reply(_handoff_reply(language), language)
+        reply = _handoff_reply(language)
+        if listing_block:
+            reply = f"{listing_block}\n\n{reply}"
+        reply = sanitize_reply(reply, language)
         outbound = _create_outbound(
             session, conversation, message_id, reply, now
         )
@@ -391,7 +431,40 @@ def process_inbound(
     kb_hits = search(session, text, KB_TOP_K) if is_question(text) else []
     kb_context = _format_kb(kb_hits)
 
-    if is_question(text):
+    wants_listings = next_key is None or any(
+        marker in text.lower()
+        for marker in ("вариант", "подбор", "покаж", "что есть", "options", "show")
+    )
+
+    missing = [
+        key
+        for key in ("city", "deal_type", "budget", "currency", "timeline")
+        if not is_answered(slots, key)
+    ]
+    missing_ru = {
+        "city": "город",
+        "deal_type": "тип сделки",
+        "budget": "бюджет",
+        "currency": "валюта",
+        "timeline": "срок",
+    }
+    missing_en = {
+        "city": "city",
+        "deal_type": "deal type",
+        "budget": "budget",
+        "currency": "currency",
+        "timeline": "timeline",
+    }
+
+    if is_capability_question(text):
+        reply = CAPABILITIES_RU if language == "ru" else CAPABILITIES_EN
+        if question:
+            reply = f"{reply}\n\n{question}"
+    elif listing_block and wants_listings:
+        reply = listing_block
+        if question:
+            reply = f"{reply}\n\n{question}"
+    elif is_question(text):
         answer = _grounded_answer(text, language, kb_context)
         if answer:
             reply = f"{answer.strip()}\n\n{question}" if question else answer.strip()
@@ -399,11 +472,22 @@ def process_inbound(
             reply = _fallback_answer(language, True, question)
     elif question:
         reply = question
+    elif missing:
+        if language == "ru":
+            names = ", ".join(missing_ru[key] for key in missing)
+            reply = (
+                f"Не хватает: {names}. Напишите, пожалуйста, и я продолжу подбор."
+            )
+        else:
+            names = ", ".join(missing_en[key] for key in missing)
+            reply = f"Missing: {names}. Please provide it and I will continue."
     else:
         reply = (
-            "Спасибо, все ключевые детали записал. Регина свяжется с вами."
+            "В проверенной базе нет точных совпадений под эти критерии. "
+            "Регина проверит актуальные варианты."
             if language == "ru"
-            else "Thanks, I have the key details. Regina will follow up with you."
+            else "There are no exact matches in the verified knowledge base. "
+            "Regina will check current options."
         )
 
     reply = sanitize_reply(reply, language)

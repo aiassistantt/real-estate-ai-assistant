@@ -35,3 +35,11 @@ def test_long_reply_is_truncated() -> None:
     result = sanitize_reply("word " * 2000, "en")
     assert len(result) <= MAX_REPLY_CHARS
     assert result.endswith("...")
+
+
+def test_capability_question_detection() -> None:
+    from app.domain.capabilities import is_capability_question
+
+    assert is_capability_question("Что ты умеешь?")
+    assert is_capability_question("who are you?")
+    assert not is_capability_question("Ищу квартиру в Дубае")

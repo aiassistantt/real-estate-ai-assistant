@@ -35,8 +35,8 @@ SLOT_QUESTIONS = {
         "en": "Are you looking to buy or rent?",
     },
     "property_type": {
-        "ru": "Какая недвижимость интересует: квартира, вилла, таунхаус, офис или участок?",
-        "en": "What type of property are you looking for: apartment, villa, townhouse, office or land?",
+        "ru": "Какая недвижимость интересует: квартира, вилла, таунхаус, дом, офис или участок?",
+        "en": "What type of property are you looking for: apartment, villa, townhouse, house, office or land?",
     },
     "budget": {
         "ru": "Какой бюджет и в какой валюте вы рассматриваете?",
@@ -57,6 +57,7 @@ SLOT_QUESTIONS = {
 }
 
 UNKNOWN = "unknown"
+MANDATORY_RETRY = {"city", "deal_type", "budget", "currency", "timeline"}
 UNKNOWN_VALUES = {"", "unknown", "none", "null", "не знаю", "не указано"}
 
 
@@ -124,6 +125,8 @@ def _normalize_value(key: str, value: Any) -> Any:
             return "villa"
         if "townhouse" in v or "таунхаус" in v:
             return "townhouse"
+        if "house" in v or "дом" in v:
+            return "house"
         if "office" in v or "офис" in v:
             return "office"
         if "land" in v or "участок" in v or "plot" in v:
@@ -147,16 +150,21 @@ def _normalize_value(key: str, value: Any) -> Any:
         return None
     if key == "timeline":
         v = _normalize_text(value)
+        if v in {"immediate", "30_days", "1_3_months", "3_6_months", "6_plus"}:
+            return v
         if any(x in v for x in ("immediate", "сразу", "немедленно", "сейчас")):
             return "immediate"
-        if any(x in v for x in ("30", "месяц", "month")):
-            return "30_days"
         if any(x in v for x in ("1-3", "1–3", "2-3", "2–3", "3 месяц", "3 month")):
             return "1_3_months"
-        if any(x in v for x in ("3-6", "3–6", "6 месяц", "6 month")):
+        if any(x in v for x in ("3-6", "3–6")):
             return "3_6_months"
-        if any(x in v for x in ("6+", "год", "year", "позже")):
+        if any(
+            x in v
+            for x in ("6+", "6 месяц", "6 month", "полгода", "пол года", "год", "year", "позже")
+        ):
             return "6_plus"
+        if any(x in v for x in ("30", "месяц", "month")):
+            return "30_days"
         return None
     if key == "purpose":
         v = _normalize_text(value)
@@ -230,23 +238,28 @@ def is_answered(slots: dict[str, dict[str, Any]], key: str) -> bool:
 
 
 def next_slot(slots: dict[str, dict[str, Any]]) -> str | None:
-    """Return the next slot to ask. Never repeats an already asked slot."""
+    """Return the next slot to ask.
+
+    Mandatory slots may be re-asked once if the client ignored the question.
+    Optional slots are asked only once. Answered slots are never repeated.
+    """
     for key in SLOT_ORDER:
         if key == "currency":
             if is_answered(slots, "budget") and not is_answered(slots, "currency"):
                 item = slots.get("currency") or {}
-                if item.get("status") != "asked":
+                if item.get("asked_count", 0) < 2:
                     return "currency"
             continue
         if key == "budget":
             if not is_answered(slots, "budget"):
                 item = slots.get("budget") or {}
-                if item.get("status") != "asked":
+                if item.get("asked_count", 0) < 2:
                     return "budget"
             continue
         if not is_answered(slots, key):
             item = slots.get(key) or {}
-            if item.get("status") != "asked":
+            max_asks = 2 if key in MANDATORY_RETRY else 1
+            if item.get("asked_count", 0) < max_asks:
                 return key
     return None
 

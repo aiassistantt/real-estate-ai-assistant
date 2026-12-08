@@ -42,6 +42,8 @@ class NormalizedListing:
     location: str | None = None
     reference: str | None = None
     amenities: list[str] = field(default_factory=list)
+    furnished: bool | None = None
+    image_urls: list[str] = field(default_factory=list)
 
 
 def _get(item: dict[str, Any], *keys: str) -> Any:
@@ -141,6 +143,32 @@ def _property_type_from_text(value: str) -> str | None:
     return None
 
 
+
+def _image_urls(item: dict[str, Any]) -> list[str]:
+    raw = _get(item, "images", "photos", "imageUrls", "image_urls")
+    urls: list[str] = []
+
+    def add(value: Any) -> None:
+        if isinstance(value, str):
+            if value.startswith(("http://", "https://")):
+                urls.append(value)
+        elif isinstance(value, dict):
+            for key in ("full", "large", "medium", "small", "url", "src"):
+                add(value.get(key))
+        elif isinstance(value, list):
+            for entry in value:
+                add(entry)
+
+    if isinstance(raw, dict):
+        property_images = raw.get("property")
+        if property_images:
+            add(property_images)
+        else:
+            add(raw)
+    elif raw:
+        add(raw)
+    return list(dict.fromkeys(urls))
+
 def normalize_item(item: dict[str, Any]) -> NormalizedListing | None:
     title = _text(_get(item, "title", "name", "headline", "propertyTitle"))
     source_url = _text(
@@ -219,6 +247,17 @@ def normalize_item(item: dict[str, Any]) -> NormalizedListing | None:
         if match:
             size_unit = match.group(1).lower().replace(" ", "")
 
+    furnished_raw = _get(item, "furnished", "is_furnished")
+    furnished = None
+    if isinstance(furnished_raw, bool):
+        furnished = furnished_raw
+    elif isinstance(furnished_raw, str):
+        value = furnished_raw.strip().lower()
+        if value in ("yes", "true", "1", "furnished", "с мебелью"):
+            furnished = True
+        elif value in ("no", "false", "0", "unfurnished", "без мебели"):
+            furnished = False
+
     amenities_raw = _get(item, "amenities", "features")
     amenities: list[str] = []
     if isinstance(amenities_raw, list):
@@ -251,6 +290,8 @@ def normalize_item(item: dict[str, Any]) -> NormalizedListing | None:
         location=location,
         reference=reference,
         amenities=amenities,
+        furnished=furnished,
+        image_urls=_image_urls(item),
     )
 
 
@@ -278,6 +319,8 @@ def listing_content(listing: NormalizedListing) -> str:
     if listing.size_value is not None:
         unit = listing.size_unit or ""
         parts.append(f"Size: {listing.size_value:g} {unit}".strip() + ".")
+    if listing.furnished is not None:
+        parts.append("Furnished: " + ("yes" if listing.furnished else "no") + ".")
     if listing.amenities:
         parts.append("Amenities: " + ", ".join(listing.amenities) + ".")
     if listing.reference:
@@ -303,7 +346,16 @@ def listing_extra(
         "property_type": listing.property_type,
         "price": listing.price,
         "currency": listing.currency,
+        "bedrooms": listing.bedrooms,
+        "bathrooms": listing.bathrooms,
+        "area": listing.size_value,
+        "area_unit": listing.size_unit,
+        "location": listing.location,
         "reference": listing.reference,
+        "furnished": listing.furnished,
+        "image_urls": listing.image_urls,
+        "image_url": listing.image_urls[0] if listing.image_urls else None,
+        "price_period": "year" if listing.deal_type == "rent" else "total",
         "imported_at": datetime.now(UTC).isoformat(),
     }
 
